@@ -32,6 +32,8 @@ import org.church.steward.domain.financialrecord.entity.FinancialRecord;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordConstraints;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordContact;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordType;
+import org.church.steward.finance.ContactNameMatcher;
+import org.church.steward.infrastructure.spreadsheet.BankStatementNormalizer;
 
 /**
  * 수입/지출 가져오기의 분석기. 파일의 행들을 내역으로 읽고, 예산과 관계자를 등록된 것에 연결하고, 행마다 가져올 수 있는지를 정한다.
@@ -78,6 +80,7 @@ final class RecordImportAnalyzer {
     private final LocalDate periodStart;
     private final LocalDate periodEnd;
     private final Map<Long, BudgetInfo> budgetsById = new HashMap<>();
+    private final Map<Long, String> visibleContactNames = new HashMap<>();
     private final Map<Long, Contact> contactsById = new HashMap<>();
     private final Map<String, List<Contact>> contactsByName = new HashMap<>();
     private final List<FinancialRecord> existingRecords;
@@ -189,6 +192,9 @@ final class RecordImportAnalyzer {
         }
         for (Contact contact : contacts) {
             contactsById.put(contact.getId(), contact);
+            if (!contact.isHidden() && !BankStatementNormalizer.CONTACT.equals(contact.getName())) {
+                visibleContactNames.put(contact.getId(), contact.getName());
+            }
             contactsByName.computeIfAbsent(contact.getName(), _ -> new ArrayList<>())
                     .add(contact);
         }
@@ -270,11 +276,11 @@ final class RecordImportAnalyzer {
             Row row = new Row(request.getFirstRowNumber() + i);
             readTypeAndAmount(row, values);
             readDate(row, values);
-            readBudget(row, values);
             row.description = truncate(row, "내용", ImportCells.text(values, request.getDescriptionColumn()),
                     FinancialRecordConstraints.DESCRIPTION_MAX_LENGTH);
             row.remarks = truncate(row, "비고", ImportCells.text(values, request.getRemarksColumn()),
                     FinancialRecordConstraints.REMARKS_MAX_LENGTH);
+            readBudget(row, values);
             readContacts(row, values);
             rows.add(row);
         }
@@ -500,7 +506,16 @@ final class RecordImportAnalyzer {
         row.budgetSource = String.join(LABEL_SEPARATOR, names);
         row.budgetLabel = row.budgetSource;
         if (row.type != null) {
-            row.budgetKey = keyOf(row.type, row.budgetSource);
+            if (request.isBankStatement()) {
+                row.budgetKey = keyOf(row.type, "row:" + row.rowNumber);
+                row.budgetLabel = String.format("%d행 · %s %s", row.rowNumber,
+                        Objects.toString(row.date, ""), row.description).stripTrailing();
+                if (!row.budgetSource.isEmpty()) {
+                    row.budgetLabel += " / " + row.budgetSource;
+                }
+            } else {
+                row.budgetKey = keyOf(row.type, row.budgetSource);
+            }
         }
     }
 
@@ -553,7 +568,7 @@ final class RecordImportAnalyzer {
             }
             Mapping mapping = budgetMappings.get(row.budgetKey);
             if (mapping == null) {
-                mapping = new Mapping(row.budgetKey, row.budgetSource, row.type);
+                mapping = new Mapping(row.budgetKey, row.budgetLabel, row.type);
                 resolveBudget(mapping, row);
                 budgetMappings.put(row.budgetKey, mapping);
             }
@@ -572,7 +587,7 @@ final class RecordImportAnalyzer {
             return;
         }
         if (row.budgetSource.isEmpty()) {
-            mapping.note = "예산이 비어 있습니다.";
+            mapping.note = request.isBankStatement() ? "이 거래에 적용할 예산을 지정해주세요." : "예산이 비어 있습니다.";
             return;
         }
 
@@ -651,14 +666,15 @@ final class RecordImportAnalyzer {
             setContactTargets(mapping, manual, true);
             return;
         }
+        // 삭제된 관계자가 포함된 수동 매핑은 이름 일부만으로 다시 연결하지 않는다.
+        boolean allowContainingMatch = request.getContactMappings().getOrDefault(mapping.key, List.of()).isEmpty();
         if (request.isBankStatement()) {
-            Map<Long, String> people = new HashMap<>();
-            for (Contact c : contactsById.values())
-                if (!c.isHidden() && !c.getName()
-                        .equals(org.church.steward.infrastructure.spreadsheet.BankStatementNormalizer.CONTACT))
-                    people.put(c.getId(), c.getName());
-            var ids = org.church.steward.finance.ContactNameMatcher.match(String.join(",", names), people,
+            String text = String.join(",", names);
+            var ids = ContactNameMatcher.match(text, visibleContactNames,
                     List.of("주정헌금", "약정헌금", "감사헌금", "선교헌금", "절기헌금", "특별헌금", "기타헌금"));
+            if (ids.isEmpty() && allowContainingMatch) {
+                ids = ContactNameMatcher.matchContaining(text, visibleContactNames);
+            }
             if (ids.size() == 1) {
                 setContactTargets(mapping, List.of(contactsById.get(ids.getFirst())), false);
                 mapping.note = "이름 자동 연결";
@@ -666,7 +682,7 @@ final class RecordImportAnalyzer {
             }
             var fallback = contactsById.values().stream()
                     .filter(c -> !c.isHidden() && c.getName()
-                            .equals(org.church.steward.infrastructure.spreadsheet.BankStatementNormalizer.CONTACT))
+                            .equals(BankStatementNormalizer.CONTACT))
                     .toList();
             if (fallback.size() == 1) {
                 setContactTargets(mapping, fallback, false);
@@ -679,7 +695,7 @@ final class RecordImportAnalyzer {
             return;
         }
 
-        List<Contact> found = new ArrayList<>();
+        Set<Contact> found = new LinkedHashSet<>();
         List<String> unresolved = new ArrayList<>();
         List<String> notes = new ArrayList<>();
         for (String name : names) {
@@ -696,8 +712,15 @@ final class RecordImportAnalyzer {
                     note = "동명이인 " + visible.size() + "명 중 가장 최근에 등록된 관계자입니다.";
                 }
             } else {
-                unresolved.add(name);
-                note = sameName.isEmpty() ? "등록되지 않은 이름입니다." : "숨김 처리된 관계자만 있습니다.";
+                var matches = allowContainingMatch && sameName.isEmpty()
+                        ? ContactNameMatcher.matchContaining(name, visibleContactNames)
+                        : List.<Long>of();
+                if (matches.size() == 1) {
+                    found.add(contactsById.get(matches.getFirst()));
+                } else {
+                    unresolved.add(name);
+                    note = sameName.isEmpty() ? "등록되지 않은 이름입니다." : "숨김 처리된 관계자만 있습니다.";
+                }
             }
             // 이름이 여럿이면 어느 이름에 대한 설명인지 앞에 적는다.
             if (note != null) {
@@ -706,7 +729,7 @@ final class RecordImportAnalyzer {
         }
 
         if (unresolved.isEmpty()) {
-            setContactTargets(mapping, found, false);
+            setContactTargets(mapping, List.copyOf(found), false);
             if (type == FinancialRecordType.EXPENSE && found.size() > 1) {
                 notes.add("지출의 수취인은 한 명이어야 합니다.");
             }

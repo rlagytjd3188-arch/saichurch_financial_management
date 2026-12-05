@@ -225,8 +225,8 @@ class ColumnMappingStepPanel extends JPanel {
                 "날짜: " + (session.getDateColumn() == null ? "확인 필요" : session.getColumnLabel(session.getDateColumn()))
                         + " / 입출금: " + typeModeCombo.getSelectedItem() + " / 세부 항목은 고급 설정에서 변경할 수 있습니다.");
         if (session.isBankStatement())
-            summaryLabel.setText("<html>카카오뱅크 자동 인식 · " + session.getDataRowCount()
-                    + "건<br>헌금자·예산·차변·대변 자동 처리<br>이름이 정확히 일치하면 연결하고, 불확실한 항목만 미분류로 둡니다.</html>");
+            summaryLabel.setText("<html>은행 거래내역 자동 인식 · " + session.getDataRowCount()
+                    + "건<br>거래 내용에서 관계자를 찾습니다. 자동으로 연결되지 않은 예산은 거래별로 지정할 수 있습니다.</html>");
         boolean needsSettings = session.validateMapping() != null;
         advanced.setSelected(needsSettings);
         formPanel.setVisible(needsSettings);

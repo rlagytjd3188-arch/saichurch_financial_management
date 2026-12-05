@@ -84,8 +84,9 @@ public class FinanceEngine {
         for (var c : query("SELECT ID,NAME FROM CONTACT WHERE IS_HIDDEN=FALSE AND NAME<>?",
                 org.church.steward.infrastructure.spreadsheet.BankStatementNormalizer.CONTACT))
             people.put(number(c.get("ID")), c.get("NAME").toString());
-        return ContactNameMatcher.match(text, people,
+        var exact = ContactNameMatcher.match(text, people,
                 query("SELECT NAME FROM OFFERING_TYPE").stream().map(t -> t.get("NAME").toString()).toList());
+        return exact.isEmpty() ? ContactNameMatcher.matchContaining(text, people) : exact;
     }
 
     public List<Long> unclassifiedContact() {

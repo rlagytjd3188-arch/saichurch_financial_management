@@ -123,18 +123,21 @@ class FinanceIntegrationTest {
     org.springframework.security.crypto.password.PasswordEncoder encoder;
 
     @Test
-    @DisplayName("카카오뱅크 안내문·음수 출금·거래일시를 자동 인식해 중복 없이 가져온다")
+    @DisplayName("카카오뱅크 거래는 포함된 이름으로 연결하고 수입·지출 예산을 건별로 지정한다")
     void kakaoBankImportPreservesTransactions() {
         jdbc.update("UPDATE BUDGET SET NAME='기타수입' WHERE ID=9001");
         jdbc.update("UPDATE BUDGET SET NAME='기타비용' WHERE ID=9002");
+        jdbc.update("INSERT INTO BUDGET(ID,FISCAL_YEAR_ID,TYPE,NAME,AMOUNT,SORT_ORDER) VALUES"
+                + "(9011,9000,'INCOME','검증 이자',0,1),(9012,9000,'EXPENSE','검증 관리',0,1)");
         jdbc.update("INSERT INTO CONTACT(ID,TYPE,NAME,IS_HIDDEN) VALUES(9006,'OTHER','통장거래(미분류)',FALSE)");
         List<List<Object>> raw = new ArrayList<>();
         for (int i = 0; i < 10; i++)
             raw.add(List.of("안내문"));
         raw.add(List.of("", "거래일시", "구분", "거래금액", "거래 후 잔액", "거래구분", "내용", "메모"));
-        raw.add(List.of("", "2044.01.05 09:00:00", "입금", "1,000", "11,000", "이체", "검증 개인 이름", "메모"));
+        raw.add(List.of("", "2044.01.05 09:00:00", "입금", "1,000", "11,000", "이체", "입금자 검증 개인 이름 정기 이체", "메모"));
         raw.add(List.of("", "2044.01.05 10:00:00", "출금", "-500", "10,500", "이체", "합성 출금", ""));
         raw.add(List.of("", "2044.01.05 11:00:00", "입금", "2,000", "12,500", "이체", "합성 입금", ""));
+        raw.add(List.of("", "2044.01.05 12:00:00", "출금", "-300", "12,200", "이체", "합성 출금", ""));
         var session = new org.church.steward.ui.view.datamanagement.recordimport.RecordImportSession();
         session.setData(java.nio.file.Path.of("bank.xlsx"), null, true, List.of("내역"), "내역", null,
                 new org.church.steward.infrastructure.spreadsheet.SpreadsheetData(raw, null));
@@ -143,7 +146,22 @@ class FinanceIntegrationTest {
         assertThat(session.validateMapping()).isNull();
         var request = session.toRequest();
         var analysis = recordImporter.analyze(9000L, request);
-        assertThat(analysis.getItems()).hasSize(3)
+        assertThat(analysis.getBudgetMappings()).hasSize(4)
+                .allMatch(mapping -> !mapping.isMapped() && mapping.getCount() == 1);
+        var budgetIds = List.of(9001L, 9002L, 9011L, 9012L);
+        for (int i = 0; i < budgetIds.size(); i++) {
+            var item = analysis.getItems().get(i);
+            var mapping = analysis.getBudgetMappings().stream()
+                    .filter(entry -> entry.getLabel().startsWith(item.getRowNumber() + "행"))
+                    .findFirst().orElseThrow();
+            session.setBudgetMapping(List.of(mapping.getKey()), budgetIds.get(i));
+        }
+        request = session.toRequest();
+        analysis = recordImporter.analyze(9000L, request);
+        assertThat(analysis.getItems())
+                .extracting(org.church.steward.domain.datatransfer.dto.RecordImportItemDto::getBudgetId)
+                .containsExactlyElementsOf(budgetIds);
+        assertThat(analysis.getItems()).hasSize(4)
                 .allMatch(org.church.steward.domain.datatransfer.dto.RecordImportItemDto::isSelectable);
         var keys = analysis.getItems().stream()
                 .map(org.church.steward.domain.datatransfer.dto.RecordImportItemDto::getKey)
@@ -151,7 +169,7 @@ class FinanceIntegrationTest {
         recordImporter.importRecords(9000L, request, keys, analysis.getSignature(), activity.getLatestLogId(),
                 "bank.xlsx");
         assertThat(engine.report(LocalDate.of(2044, 1, 1), LocalDate.of(2044, 1, 31)).get("income")).isEqualTo("3000");
-        assertThat(engine.report(LocalDate.of(2044, 1, 1), LocalDate.of(2044, 1, 31)).get("expense")).isEqualTo("500");
+        assertThat(engine.report(LocalDate.of(2044, 1, 1), LocalDate.of(2044, 1, 31)).get("expense")).isEqualTo("800");
         assertThat(engine.donations(LocalDate.of(2044, 1, 1), LocalDate.of(2044, 1, 31))).isEmpty();
         assertThat(
                 jdbc.queryForObject("SELECT COUNT(*) FROM FINANCIAL_RECORD_CONTACT WHERE CONTACT_ID=9003", Long.class))
@@ -160,6 +178,38 @@ class FinanceIntegrationTest {
         assertThat(recordImporter.analyze(9000L, request).getItems())
                 .allMatch(org.church.steward.domain.datatransfer.dto.RecordImportItemDto::isDuplicate);
         balanced();
+    }
+
+    @Test
+    @DisplayName("입출금액이 분리된 은행 거래내역에서 금액, 관계자, 메모를 읽고 합계와 0원 행을 제외한다")
+    void splitBankStatementImport() {
+        var raw = List.<List<Object>>of(
+                List.of("No", "전체선택", "거래일시", "적요", "입금액", "출금액", "내용", "잔액",
+                        "거래점명", "입금인코드", "메모", "메모"),
+                List.of(1L, "1", "2044.01.05 09:00:00", "이체", 1200L, 0L, "송금 검증 개인 이름", 1200L,
+                        "영업점", "", "메모 A", "메모 B"),
+                List.of(2L, "1", "2044.01.05 09:01:00", "이체", 0L, 200L, "검증 수취인", 1000L),
+                List.of(3L, "1", "2044.01.05 09:02:00", "신규", 0L, 0L, "", 1000L),
+                List.of("", "합계", "합계", "", 1200L, 200L));
+        var session = new org.church.steward.ui.view.datamanagement.recordimport.RecordImportSession();
+        session.setData(java.nio.file.Path.of("grid.xlsx"), null, true, List.of("내역"), "내역", null,
+                new org.church.steward.infrastructure.spreadsheet.SpreadsheetData(raw, null));
+        session.guessMappingIfNeeded();
+        assertThat(session.isBankStatement()).isTrue();
+        assertThat(session.validateMapping()).isNull();
+        var analysis = recordImporter.analyze(9000L, session.toRequest());
+        assertThat(analysis.getBudgetMappings()).hasSize(2).allMatch(mapping -> !mapping.isMapped());
+        for (var mapping : analysis.getBudgetMappings()) {
+            session.setBudgetMapping(List.of(mapping.getKey()), mapping.getTypeLabel().equals("수입") ? 9001L : 9002L);
+        }
+        var items = recordImporter.analyze(9000L, session.toRequest()).getItems();
+        assertThat(items).hasSize(2).allMatch(item -> item.isSelectable());
+        assertThat(items.getFirst().getAmount()).isEqualTo(1200L);
+        assertThat(items.getFirst().getContactIds()).containsExactly(9003L);
+        assertThat(items.getFirst().getDescription()).startsWith("09:00:00");
+        assertThat(items.getFirst().getRemarks()).contains("메모 A", "메모 B");
+        assertThat(items.getLast().getAmount()).isEqualTo(200L);
+        assertThat(items.getLast().getContactIds()).containsExactly(9004L);
     }
 
     private final LocalDate date = LocalDate.of(2044, 1, 5);

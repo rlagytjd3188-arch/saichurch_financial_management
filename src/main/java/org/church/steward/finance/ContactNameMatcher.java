@@ -3,7 +3,7 @@ package org.church.steward.finance;
 import java.text.Normalizer;
 import java.util.*;
 
-/** 은행 내용이 이름 전체와 일치할 때만 연결한다. 부분 이름과 동명이인은 추정하지 않는다. */
+/** 자동 연결에 쓰는 거래 내용과 등록 이름을 비교한다. */
 public final class ContactNameMatcher {
     private ContactNameMatcher() {
     }
@@ -29,5 +29,14 @@ public final class ContactNameMatcher {
                     matches.add(p.getKey());
             }
         return matches.size() == 1 ? List.copyOf(matches) : List.of();
+    }
+
+    public static List<Long> matchContaining(String text, Map<Long, String> people) {
+        String value = key(text);
+        List<Long> matches = people.entrySet().stream().filter(entry -> {
+            String name = key(entry.getValue());
+            return !name.isEmpty() && value.contains(name);
+        }).map(Map.Entry::getKey).limit(2).toList();
+        return matches.size() == 1 ? matches : List.of();
     }
 }
