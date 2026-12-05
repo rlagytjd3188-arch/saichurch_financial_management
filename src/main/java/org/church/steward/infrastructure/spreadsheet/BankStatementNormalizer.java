@@ -125,8 +125,17 @@ public final class BankStatementNormalizer {
 
     private static String offeringBudget(String details, String memo) {
         String words = details + " " + memo;
-        var types = List.of("주정헌금", "약정헌금", "감사헌금", "선교헌금", "절기헌금", "특별헌금", "기타헌금").stream()
-                .filter(words::contains).toList();
+        var types = new ArrayList<String>();
+        for (String label : List.of("약정", "선교", "주정", "감사")) {
+            if (words.contains(label)) {
+                types.add(label + "헌금");
+            }
+        }
+        for (String label : List.of("절기헌금", "특별헌금", "기타헌금")) {
+            if (words.contains(label)) {
+                types.add(label);
+            }
+        }
         return types.size() == 1 ? types.getFirst() : "";
     }
 }

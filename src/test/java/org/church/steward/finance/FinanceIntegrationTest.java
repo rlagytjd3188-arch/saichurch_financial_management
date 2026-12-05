@@ -212,6 +212,30 @@ class FinanceIntegrationTest {
         assertThat(items.getLast().getContactIds()).containsExactly(9004L);
     }
 
+    @Test
+    @DisplayName("입금 내용과 메모의 약정·선교·주정·감사 표시를 해당 헌금 예산에 연결한다")
+    void bankImportMapsOfferingAbbreviations() {
+        defaultBudgets.created(new DefaultBudgetCatalog.Created(9000));
+        var raw = List.<List<Object>>of(
+                List.of("거래일시", "적요", "입금액", "출금액", "내용", "잔액", "메모"),
+                List.of("2044.01.05 09:00:00", "이체", 100L, 0L, "검증 개인 이름약정", 100L, ""),
+                List.of("2044.01.05 09:01:00", "이체", 200L, 0L, "선교검증 개인 이름", 300L, ""),
+                List.of("2044.01.05 09:02:00", "이체", 300L, 0L, "검증 개인 이름", 600L, "주정"),
+                List.of("2044.01.05 09:03:00", "이체", 400L, 0L, "검증 개인 이름_감사헌금", 1000L, "감사"),
+                List.of("2044.01.05 09:04:00", "이체", 500L, 0L, "검증 개인 이름 약정", 1500L, "선교"),
+                List.of("2044.01.05 09:05:00", "이체", 0L, 500L, "검증 수취인 선교", 1000L, ""));
+        var session = new org.church.steward.ui.view.datamanagement.recordimport.RecordImportSession();
+        session.setData(java.nio.file.Path.of("grid.xlsx"), null, true, List.of("내역"), "내역", null,
+                new org.church.steward.infrastructure.spreadsheet.SpreadsheetData(raw, null));
+        session.guessMappingIfNeeded();
+        var items = recordImporter.analyze(9000L, session.toRequest()).getItems();
+        assertThat(items.subList(0, 4))
+                .extracting(org.church.steward.domain.datatransfer.dto.RecordImportItemDto::getBudgetLabel)
+                .containsExactly("약정헌금", "선교헌금", "주정헌금", "감사헌금");
+        assertThat(items.subList(0, 4)).allMatch(item -> item.isSelectable());
+        assertThat(items.subList(4, 6)).allMatch(item -> item.getBudgetId() == null);
+    }
+
     private final LocalDate date = LocalDate.of(2044, 1, 5);
 
     @Test
