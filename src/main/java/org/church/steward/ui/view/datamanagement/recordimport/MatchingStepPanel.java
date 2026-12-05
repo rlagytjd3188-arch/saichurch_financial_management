@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.FlowLayout;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +29,9 @@ import org.church.steward.domain.budget.controller.BudgetController;
 import org.church.steward.domain.budget.entity.BudgetType;
 import org.church.steward.domain.contact.controller.ContactController;
 import org.church.steward.domain.contact.controller.ContactGroupController;
+import org.church.steward.domain.contact.dto.ContactDto;
+import org.church.steward.domain.contact.dto.ContactSearchRequestDto;
+import org.church.steward.domain.contact.entity.ContactType;
 import org.church.steward.domain.datatransfer.dto.ImportMappingDto;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordType;
 import org.church.steward.ui.component.ComponentSize;
@@ -74,6 +78,7 @@ class MatchingStepPanel extends JPanel {
 
     private final StyledCheckBox failedOnlyCheckBox = new StyledCheckBox("자동 매핑에 실패한 항목만 표시",
             ComponentSize.MEDIUM);
+    private final SecondaryButton mapChurchButton = new SecondaryButton("오류를 [개인] 교회로 일괄 매핑", ComponentSize.SMALL);
     private final JTabbedPane tabbedPane = new JTabbedPane();
     private final MappingTablePanel typeTablePanel;
     private final MappingTablePanel budgetTablePanel;
@@ -106,6 +111,10 @@ class MatchingStepPanel extends JPanel {
                 this::unmapBudgets, Set.of(COLUMN_TYPE), true);
         contactTablePanel = new MappingTablePanel(() -> analysisContactMappings(), this::mapContacts,
                 this::unmapContacts, Set.of(COLUMN_TYPE), true);
+        contactTablePanel.buttonPanel.add(Box.createHorizontalStrut(8));
+        contactTablePanel.buttonPanel.add(mapChurchButton);
+        mapChurchButton.setEnabled(false);
+        mapChurchButton.addActionListener(_ -> mapContactErrorsToChurch());
         // 구분이 정해져야 그 행의 예산과 관계자를 연결할 수 있으므로 구분 탭을 맨 앞에 둔다.
         tabbedPane.addTab("구분 매핑", typeTablePanel);
         tabbedPane.addTab("예산 매핑", budgetTablePanel);
@@ -154,8 +163,9 @@ class MatchingStepPanel extends JPanel {
         tabbedPane.setTitleAt(TAB_TYPE, String.format("구분 매핑 (오류 %,d건)", countUnmapped(analysisTypeMappings())));
         tabbedPane.setTitleAt(TAB_BUDGET,
                 String.format("예산 매핑 (오류 %,d건)", countUnmapped(analysisBudgetMappings())));
-        tabbedPane.setTitleAt(TAB_CONTACT,
-                String.format("관계자 매핑 (오류 %,d건)", countUnmapped(analysisContactMappings())));
+        int contactErrors = contactErrors().size();
+        tabbedPane.setTitleAt(TAB_CONTACT, String.format("관계자 매핑 (오류 %,d건)", contactErrors));
+        mapChurchButton.setEnabled(contactErrors > 0);
 
         // 구분을 열에서 읽지 않는 파일은 매핑할 구분이 없으므로 구분 탭을 끄고 예산 탭을 보여준다.
         boolean hasTypeMappings = !analysisTypeMappings().isEmpty();
@@ -258,6 +268,32 @@ class MatchingStepPanel extends JPanel {
         onMappingChanged.run();
     }
 
+    private boolean isContactError(ImportMappingDto mapping) {
+        return !mapping.isMapped() || (FinancialRecordType.EXPENSE.getLabel().equals(mapping.getTypeLabel())
+                && mapping.getTargetIds().size() != 1);
+    }
+
+    private List<ImportMappingDto> contactErrors() {
+        return analysisContactMappings().stream().filter(this::isContactError).toList();
+    }
+
+    private void mapContactErrorsToChurch() {
+        List<ImportMappingDto> errors = contactErrors();
+        if (errors.isEmpty()) {
+            return;
+        }
+        var church = contactController.listContacts(ContactSearchRequestDto.builder()
+                .type(ContactType.INDIVIDUAL).name("교회").includeHidden(false).build()).stream()
+                .filter(contact -> !contact.isHidden() && "교회".equals(contact.getName()))
+                .max(Comparator.comparing(ContactDto::getId));
+        if (church.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "관계자 관리에서 [개인] 교회를 등록하거나 숨김을 해제해주세요.");
+            return;
+        }
+        session.setContactMapping(keysOf(errors), List.of(church.get().getId()));
+        onMappingChanged.run();
+    }
+
     private void unmapContacts(List<ImportMappingDto> mappings) {
         session.setContactMapping(keysOf(mappings), List.of());
         onMappingChanged.run();
@@ -278,6 +314,7 @@ class MatchingStepPanel extends JPanel {
         private final PrimaryButton mapButton = new PrimaryButton("선택한 항목 매핑", ComponentSize.SMALL);
         private final SecondaryButton unmapButton = new SecondaryButton("직접 한 매핑 해제", ComponentSize.SMALL);
         /** 표 아래 줄. 왼쪽에 매핑 버튼, 오른쪽에 보이는 탭일 때 표시 방법 체크박스를 둔다. */
+        private final JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         private final JPanel bottomPanel = new JPanel(new BorderLayout());
 
         /**
@@ -294,6 +331,7 @@ class MatchingStepPanel extends JPanel {
             setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
 
             table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+            table.setAutoCreateRowSorter(true);
 
             MappingCellRenderer renderer = new MappingCellRenderer();
             TableColumnModel columns = table.getColumnModel();
@@ -316,7 +354,6 @@ class MatchingStepPanel extends JPanel {
             scrollPane.setBorder(BorderFactory.createLineBorder(UIColors.BORDER));
             add(scrollPane, BorderLayout.CENTER);
 
-            JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             buttonPanel.setOpaque(false);
             buttonPanel.add(mapButton);
             buttonPanel.add(Box.createHorizontalStrut(8));
@@ -343,14 +380,16 @@ class MatchingStepPanel extends JPanel {
             Set<String> selectedKeys = new HashSet<>(keysOf(selectedMappings()));
             visibleMappings.clear();
             for (ImportMappingDto mapping : source.get()) {
-                if (!failedOnlyCheckBox.isSelected() || !mapping.isMapped()) {
+                if (!failedOnlyCheckBox.isSelected()
+                        || (this == contactTablePanel ? isContactError(mapping) : !mapping.isMapped())) {
                     visibleMappings.add(mapping);
                 }
             }
             tableModel.fireTableDataChanged();
             for (int row = 0; row < visibleMappings.size(); row++) {
                 if (selectedKeys.contains(visibleMappings.get(row).getKey())) {
-                    table.addRowSelectionInterval(row, row);
+                    int viewRow = table.convertRowIndexToView(row);
+                    table.addRowSelectionInterval(viewRow, viewRow);
                 }
             }
             updateButtons();
@@ -368,7 +407,7 @@ class MatchingStepPanel extends JPanel {
         private List<ImportMappingDto> selectedMappings() {
             List<ImportMappingDto> selected = new ArrayList<>();
             for (int row : table.getSelectedRows()) {
-                selected.add(visibleMappings.get(row));
+                selected.add(visibleMappings.get(table.convertRowIndexToModel(row)));
             }
             return selected;
         }
@@ -399,13 +438,22 @@ class MatchingStepPanel extends JPanel {
             }
 
             @Override
+            public Class<?> getColumnClass(int column) {
+                return switch (column) {
+                case COLUMN_COUNT -> Integer.class;
+                case COLUMN_AMOUNT -> Long.class;
+                default -> String.class;
+                };
+            }
+
+            @Override
             public Object getValueAt(int row, int column) {
                 ImportMappingDto mapping = visibleMappings.get(row);
                 return switch (column) {
                 case COLUMN_TYPE -> mapping.getTypeLabel();
                 case COLUMN_LABEL -> mapping.getLabel();
-                case COLUMN_COUNT -> String.format("%,d", mapping.getCount());
-                case COLUMN_AMOUNT -> String.format("%,d", mapping.getTotalAmount());
+                case COLUMN_COUNT -> mapping.getCount();
+                case COLUMN_AMOUNT -> mapping.getTotalAmount();
                 case COLUMN_TARGET -> mapping.isMapped() ? mapping.getTargetLabel() : UNMAPPED_TEXT;
                 default -> mapping.isManual() ? "직접 매핑함" : mapping.getNote();
                 };
@@ -421,8 +469,9 @@ class MatchingStepPanel extends JPanel {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
                     boolean hasFocus, int row, int column) {
-                super.getTableCellRendererComponent(table, value, isSelected, false, row, column);
-                ImportMappingDto mapping = visibleMappings.get(row);
+                Object display = value instanceof Number ? String.format("%,d", value) : value;
+                super.getTableCellRendererComponent(table, display, isSelected, false, row, column);
+                ImportMappingDto mapping = visibleMappings.get(table.convertRowIndexToModel(row));
                 // 구분 탭은 구분 칸을 빼고 보여주므로 표의 칸 번호를 모델 기준으로 바꿔 판단한다.
                 int modelColumn = table.convertColumnIndexToModel(column);
 
@@ -439,7 +488,7 @@ class MatchingStepPanel extends JPanel {
                     setForeground(unmappedTarget ? UIColors.EXPENSE
                             : modelColumn == COLUMN_NOTE ? UIColors.TEXT_SUB : UIColors.TEXT_MAIN);
                 }
-                setToolTipText(value == null || value.toString().isEmpty() ? null : value.toString());
+                setToolTipText(display == null || display.toString().isEmpty() ? null : display.toString());
                 return this;
             }
         }

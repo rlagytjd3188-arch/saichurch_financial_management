@@ -236,6 +236,37 @@ class FinanceIntegrationTest {
         assertThat(items.subList(4, 6)).allMatch(item -> item.getBudgetId() == null);
     }
 
+    @Test
+    @DisplayName("보고서 제외 거래는 원장에 남고 집계와 이월액에서는 빠지며 다시 포함할 수 있다")
+    void excludedTransactionsStayInLedgerAndCanReturnToReports() {
+        long included = record(true, 1000);
+        jdbc.update("UPDATE BUDGET SET NAME='약정헌금' WHERE ID=9001");
+        var draft = FinancialRecordRequestDto.builder().type(FinancialRecordType.INCOME).fiscalYearId(9000L)
+                .budgetId(9001L).date(date).contactIds(List.of(9003L)).amount(3000)
+                .description("검증 제외 거래").excludedFromReports(true).build();
+        long excluded = records.createFinancialRecord(draft).getId();
+        draft.setExcludedFromReports(null);
+        assertThat(records.updateFinancialRecord(excluded, draft).isExcludedFromReports()).isTrue();
+
+        var weekly = reportService.getWeeklySettlementReport(9000L, date, date);
+        assertThat(weekly.getWeekly().getIncome()).isEqualTo(1000);
+        assertThat(weekly.getPledges().actual()).isZero();
+        assertThat(reportService.getWeeklySettlementReport(9000L, date.plusDays(1), date.plusDays(1))
+                .getPreviousBalance()).isEqualTo(1000);
+        assertThat(reportService.getAnnualSettlementReport(9000L).getMonthlyTrend().getFirst().getIncome())
+                .isEqualTo(1000);
+        assertThat(engine.report(date, date)).containsEntry("income", "1000").containsEntry("offeringsTotal", "0");
+        assertThat(engine.publicReport(date, date)).containsEntry("income", "1000");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ACCT_LINK WHERE RECORD_ID IN (?, ?)",
+                Integer.class, included, excluded)).isEqualTo(2);
+        assertThat(pledges.summary(date, date).actual()).isEqualTo(3000);
+
+        draft.setExcludedFromReports(false);
+        assertThat(records.updateFinancialRecord(excluded, draft).isExcludedFromReports()).isFalse();
+        assertThat(reportService.getWeeklySettlementReport(9000L, date, date).getWeekly().getIncome()).isEqualTo(4000);
+        assertThat(engine.report(date, date)).containsEntry("income", "4000");
+    }
+
     private final LocalDate date = LocalDate.of(2044, 1, 5);
 
     @Test

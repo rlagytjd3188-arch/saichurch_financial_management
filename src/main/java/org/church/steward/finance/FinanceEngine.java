@@ -344,7 +344,7 @@ public class FinanceEngine {
         if (from.isAfter(to))
             throw new IllegalArgumentException("조회 기간을 확인하세요.");
         List<Map<String, Object>> all = query(
-                "SELECT A.ID,A.CODE,A.NAME,A.TYPE,COALESCE(SUM(CASE WHEN E.ENTRY_DATE<=? THEN L.DEBIT-L.CREDIT ELSE 0 END),0) BALANCE FROM ACCT_ACCOUNT A LEFT JOIN ACCT_LINE L ON L.ACCOUNT_ID=A.ID LEFT JOIN ACCT_ENTRY E ON E.ID=L.ENTRY_ID GROUP BY A.ID ORDER BY A.CODE",
+                "SELECT A.ID,A.CODE,A.NAME,A.TYPE,COALESCE(SUM(CASE WHEN E.ENTRY_DATE<=? AND COALESCE(R.EXCLUDED_FROM_REPORTS,FALSE)=FALSE THEN L.DEBIT-L.CREDIT ELSE 0 END),0) BALANCE FROM ACCT_ACCOUNT A LEFT JOIN ACCT_LINE L ON L.ACCOUNT_ID=A.ID LEFT JOIN ACCT_ENTRY E ON E.ID=L.ENTRY_ID LEFT JOIN FINANCIAL_RECORD R ON R.ID=E.SOURCE_RECORD_ID GROUP BY A.ID ORDER BY A.CODE",
                 to);
         BigInteger asset = BigInteger.ZERO, liability = BigInteger.ZERO, equity = BigInteger.ZERO,
                 result = BigInteger.ZERO;
@@ -360,7 +360,7 @@ public class FinanceEngine {
             a.put("BALANCE", n.toString());
         }
         List<Map<String, Object>> movements = query(
-                "SELECT E.ENTRY_DATE,A.TYPE,A.NAME,A.CODE,L.DEBIT,L.CREDIT,R.BUDGET_ID,R.EXTERNAL_CHURCH_ID FROM ACCT_LINE L JOIN ACCT_ENTRY E ON E.ID=L.ENTRY_ID JOIN ACCT_ACCOUNT A ON A.ID=L.ACCOUNT_ID LEFT JOIN FINANCIAL_RECORD R ON R.ID=E.SOURCE_RECORD_ID WHERE E.ENTRY_DATE BETWEEN ? AND ? ORDER BY E.ENTRY_DATE",
+                "SELECT E.ENTRY_DATE,A.TYPE,A.NAME,A.CODE,L.DEBIT,L.CREDIT,R.BUDGET_ID,R.EXTERNAL_CHURCH_ID FROM ACCT_LINE L JOIN ACCT_ENTRY E ON E.ID=L.ENTRY_ID JOIN ACCT_ACCOUNT A ON A.ID=L.ACCOUNT_ID LEFT JOIN FINANCIAL_RECORD R ON R.ID=E.SOURCE_RECORD_ID WHERE E.ENTRY_DATE BETWEEN ? AND ? AND COALESCE(R.EXCLUDED_FROM_REPORTS,FALSE)=FALSE ORDER BY E.ENTRY_DATE",
                 from, to);
         TreeMap<String, BigInteger[]> months = new TreeMap<>();
         for (YearMonth m = YearMonth.from(from); !m.isAfter(YearMonth.from(to)); m = m.plusMonths(1))
@@ -395,7 +395,7 @@ public class FinanceEngine {
         }
         Map<String, String> monthlyOfferings = new HashMap<>();
         for (Map<String, Object> gift : query(
-                "SELECT FORMATDATETIME(R.DATE,'yyyy-MM') LABEL,SUM(R.AMOUNT) AMOUNT FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID WHERE R.CANCELLED=FALSE AND K.STATUS='POSTED' AND (K.OFFERING_TYPE_ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ? GROUP BY FORMATDATETIME(R.DATE,'yyyy-MM')",
+                "SELECT FORMATDATETIME(R.DATE,'yyyy-MM') LABEL,SUM(R.AMOUNT) AMOUNT FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID WHERE R.CANCELLED=FALSE AND R.EXCLUDED_FROM_REPORTS=FALSE AND K.STATUS='POSTED' AND (K.OFFERING_TYPE_ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ? GROUP BY FORMATDATETIME(R.DATE,'yyyy-MM')",
                 from, to))
             monthlyOfferings.put(gift.get("LABEL").toString(), gift.get("AMOUNT").toString());
         List<Map<String, String>> monthly = new ArrayList<>();
@@ -407,7 +407,7 @@ public class FinanceEngine {
             chartMonths.getOrDefault(row.get("label"), Map.of()).forEach((k, v) -> row.put(k, v.toString()));
         Map<ChartCategory, BigInteger> offeringTotals = new LinkedHashMap<>();
         for (var gift : query(
-                "SELECT FORMATDATETIME(R.DATE,'yyyy-MM') LABEL,CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END NAME,SUM(R.AMOUNT) AMOUNT FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID LEFT JOIN OFFERING_TYPE T ON T.ID=K.OFFERING_TYPE_ID WHERE R.CANCELLED=FALSE AND K.STATUS='POSTED' AND (T.ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ? GROUP BY FORMATDATETIME(R.DATE,'yyyy-MM'),CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END",
+                "SELECT FORMATDATETIME(R.DATE,'yyyy-MM') LABEL,CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END NAME,SUM(R.AMOUNT) AMOUNT FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID LEFT JOIN OFFERING_TYPE T ON T.ID=K.OFFERING_TYPE_ID WHERE R.CANCELLED=FALSE AND R.EXCLUDED_FROM_REPORTS=FALSE AND K.STATUS='POSTED' AND (T.ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ? GROUP BY FORMATDATETIME(R.DATE,'yyyy-MM'),CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END",
                 from, to)) {
             var c = ChartCategory.offering(gift.get("NAME").toString());
             BigInteger amount = new BigInteger(gift.get("AMOUNT").toString());
@@ -418,7 +418,7 @@ public class FinanceEngine {
                             (a, b) -> new BigInteger(a).add(new BigInteger(b)).toString());
         }
         long review = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM FINANCIAL_RECORD R LEFT JOIN ACCT_LINK K ON K.RECORD_ID=R.ID WHERE R.CANCELLED=FALSE AND R.DATE<=? AND (K.STATUS IS NULL OR K.STATUS='REVIEW')",
+                "SELECT COUNT(*) FROM FINANCIAL_RECORD R LEFT JOIN ACCT_LINK K ON K.RECORD_ID=R.ID WHERE R.CANCELLED=FALSE AND R.EXCLUDED_FROM_REPORTS=FALSE AND R.DATE<=? AND (K.STATUS IS NULL OR K.STATUS='REVIEW')",
                 Long.class, to);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("from", from.toString());
@@ -434,7 +434,7 @@ public class FinanceEngine {
                         .map(a -> new BigInteger(a.get("BALANCE").toString())).reduce(BigInteger.ZERO, BigInteger::add)
                         .toString());
         out.put("offeringsTotal", String.valueOf(jdbc.queryForObject(
-                "SELECT COALESCE(SUM(R.AMOUNT),0) FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID WHERE R.CANCELLED=FALSE AND K.STATUS='POSTED' AND (K.OFFERING_TYPE_ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ?",
+                "SELECT COALESCE(SUM(R.AMOUNT),0) FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID WHERE R.CANCELLED=FALSE AND R.EXCLUDED_FROM_REPORTS=FALSE AND K.STATUS='POSTED' AND (K.OFFERING_TYPE_ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ?",
                 java.math.BigDecimal.class, from, to)));
         out.put("difference", asset.subtract(liability).subtract(equity).subtract(result).toString());
         out.put("accounts", all);
@@ -447,7 +447,7 @@ public class FinanceEngine {
             d.put("key", "gift_" + e.getKey().key());
             return d;
         }).toList());
-        out.put("pledges", pledges.summary(from, to).publicSummary());
+        out.put("pledges", pledges.reportSummary(from, to).publicSummary());
         out.put("categories", categories.entrySet().stream()
                 .map(e -> Map.of("label", e.getKey(), "amount", e.getValue().toString())).toList());
         out.put("reviewCount", review);
@@ -480,7 +480,7 @@ public class FinanceEngine {
             out.put(k, internal.get(k));
         LedgerChartService.publicCharts(internal, out);
         List<Map<String, Object>> totals = query(
-                "SELECT CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END NAME,SUM(R.AMOUNT) AMOUNT FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID AND K.STATUS='POSTED' LEFT JOIN OFFERING_TYPE T ON T.ID=K.OFFERING_TYPE_ID WHERE R.CANCELLED=FALSE AND (T.ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ? GROUP BY CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END",
+                "SELECT CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END NAME,SUM(R.AMOUNT) AMOUNT FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID AND K.STATUS='POSTED' LEFT JOIN OFFERING_TYPE T ON T.ID=K.OFFERING_TYPE_ID WHERE R.CANCELLED=FALSE AND R.EXCLUDED_FROM_REPORTS=FALSE AND (T.ID IS NOT NULL OR R.EXTERNAL_CHURCH_ID IS NOT NULL) AND R.DATE BETWEEN ? AND ? GROUP BY CASE WHEN R.EXTERNAL_CHURCH_ID IS NOT NULL THEN '외부교회헌금' ELSE T.NAME END",
                 from, to);
         Map<String, BigInteger> safe = new TreeMap<>();
         Set<String> allowed = Set.of("주정헌금", "약정헌금", "감사헌금", "선교헌금", "절기헌금", "특별헌금", "기타헌금", "외부교회헌금");

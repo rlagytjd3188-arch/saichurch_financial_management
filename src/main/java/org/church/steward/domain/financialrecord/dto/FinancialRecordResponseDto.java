@@ -27,6 +27,7 @@ public class FinancialRecordResponseDto {
     private long amount;
     private String remarks;
     private String rawRemarks;
+    private boolean excludedFromReports;
     private Long externalChurchId;
 
     private List<Long> contactIds;

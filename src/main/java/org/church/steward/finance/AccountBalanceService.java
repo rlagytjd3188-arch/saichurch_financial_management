@@ -25,8 +25,17 @@ public class AccountBalanceService {
     }
 
     public long otherYearCarry(long year, LocalDate before) {
+        return otherYearCarry(year, before, false);
+    }
+
+    public long reportOtherYearCarry(long year, LocalDate before) {
+        return otherYearCarry(year, before, true);
+    }
+
+    private long otherYearCarry(long year, LocalDate before, boolean reportOnly) {
         var amount = jdbc.queryForObject(
-                "SELECT COALESCE(SUM(CASE WHEN TYPE='INCOME' THEN AMOUNT ELSE -AMOUNT END),0) FROM FINANCIAL_RECORD WHERE CANCELLED=FALSE AND FISCAL_YEAR_ID<>? AND DATE<?",
+                "SELECT COALESCE(SUM(CASE WHEN TYPE='INCOME' THEN AMOUNT ELSE -AMOUNT END),0) FROM FINANCIAL_RECORD WHERE CANCELLED=FALSE AND FISCAL_YEAR_ID<>? AND DATE<?"
+                        + (reportOnly ? " AND EXCLUDED_FROM_REPORTS=FALSE" : ""),
                 BigDecimal.class, year, before);
         return amount == null ? 0 : amount.longValueExact();
     }

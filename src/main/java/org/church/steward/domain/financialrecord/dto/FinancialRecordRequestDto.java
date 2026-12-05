@@ -25,6 +25,8 @@ public class FinancialRecordRequestDto {
     private String description;
     private long amount;
     private String remarks;
+    /** 수정 시 null이면 기존 설정을 유지한다. */
+    private Boolean excludedFromReports;
     /** 관계자 ID 목록. 수입은 봉헌자 1명 이상, 지출은 수취인 1명이어야 한다. */
     private List<Long> contactIds;
 }

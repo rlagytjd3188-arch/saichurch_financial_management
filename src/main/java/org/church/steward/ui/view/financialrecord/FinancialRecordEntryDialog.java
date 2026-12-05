@@ -34,6 +34,7 @@ import org.church.steward.ui.component.ComponentSize;
 import org.church.steward.ui.component.button.PrimaryButton;
 import org.church.steward.ui.component.button.SecondaryButton;
 import org.church.steward.ui.component.field.AmountField;
+import org.church.steward.ui.component.field.StyledCheckBox;
 import org.church.steward.ui.component.field.StyledComboBox;
 import org.church.steward.ui.component.field.StyledDatePicker;
 import org.church.steward.ui.component.field.StyledTextField;
@@ -70,6 +71,8 @@ public class FinancialRecordEntryDialog extends JDialog {
     private final StyledTextField descriptionField = new StyledTextField(28, ComponentSize.MEDIUM);
     private final AmountField amountField = new AmountField(ComponentSize.MEDIUM);
     private final StyledTextField remarksField = new StyledTextField(ComponentSize.MEDIUM);
+
+    private final StyledCheckBox excludedFromReports = new StyledCheckBox("보고서에서 제외", ComponentSize.MEDIUM);
 
     private final JPanel formPanel = new JPanel(new GridBagLayout());
     private final JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 10));
@@ -177,7 +180,9 @@ public class FinancialRecordEntryDialog extends JDialog {
         row = addRow(formPanel, contactLabel, contactField, row);
         row = addRow(formPanel, new FieldLabel("내용", ComponentSize.MEDIUM, true), descriptionField, row);
         row = addRow(formPanel, new FieldLabel("금액", ComponentSize.MEDIUM, true), amountField, row);
-        addRow(formPanel, new FieldLabel("비고", ComponentSize.MEDIUM, true), remarksField, row);
+        row = addRow(formPanel, new FieldLabel("비고", ComponentSize.MEDIUM, true), remarksField, row);
+        excludedFromReports.setToolTipText("거래와 원장에 보존하고 보고서 내역, 합계, 그래프에서 제외합니다.");
+        addRow(formPanel, new FieldLabel("보고서", ComponentSize.MEDIUM, true), excludedFromReports, row);
 
         return formPanel;
     }
@@ -255,7 +260,7 @@ public class FinancialRecordEntryDialog extends JDialog {
         String remarks = remarksField.getText()
                 .trim();
         return Arrays.asList(getFinancialRecordType(), datePicker.getDateText(), budgetSelectBox.getBudgetId(),
-                contactField.getContactIds(), description, amountField.getAmount(), remarks);
+                contactField.getContactIds(), description, amountField.getAmount(), remarks, excludedFromReports.isSelected());
     }
 
     /**
@@ -287,6 +292,7 @@ public class FinancialRecordEntryDialog extends JDialog {
         descriptionField.setEditable(false);
         amountField.setEditable(false);
         remarksField.setEditable(false);
+        excludedFromReports.setEnabled(false);
 
         buttonPanel.removeAll();
         PrimaryButton btnClose = new PrimaryButton("닫기", ComponentSize.MEDIUM);
@@ -351,6 +357,7 @@ public class FinancialRecordEntryDialog extends JDialog {
         setBudget(record.getBudgetId(), record.getBudgetName());
         descriptionField.setText(record.getDescription());
         amountField.setAmount(record.getAmount());
+        excludedFromReports.setSelected(record.isExcludedFromReports());
         remarksField.setText(record.getExternalChurchId() != null ? record.getRawRemarks() : record.getRemarks());
 
         // 칩에는 내역에 기록된 당시의 이름을 그대로 보여준다.
@@ -453,6 +460,7 @@ public class FinancialRecordEntryDialog extends JDialog {
                 .amount(amountField.getAmount())
                 .remarks(remarksField.getText()
                         .trim())
+                .excludedFromReports(excludedFromReports.isSelected())
                 .contactIds(new ArrayList<>(contactField.getContactIds()))
                 .build();
     }

@@ -16,7 +16,6 @@ import org.church.steward.domain.budget.entity.Budget;
 import org.church.steward.domain.budget.entity.BudgetType;
 import org.church.steward.domain.budget.repository.BudgetRepository;
 import org.church.steward.domain.dashboard.dto.MonthlyTrendDto;
-import org.church.steward.domain.dashboard.service.DashboardService;
 import org.church.steward.domain.financialrecord.entity.FinancialRecord;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordContact;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordType;
@@ -60,9 +59,6 @@ class ReportServiceImplTest {
 
     @Mock
     private FiscalYearRepository fiscalYearRepository;
-
-    @Mock
-    private DashboardService dashboardService;
 
     @Mock
     private ActivityLogService activityLogService;
@@ -539,27 +535,24 @@ class ReportServiceImplTest {
         }
 
         @Test
-        @DisplayName("월별 수입/지출은 대시보드와 같은 데이터를 담는다")
+        @DisplayName("월별 추이는 보고서에 포함된 거래를 월별로 합산한다")
         @SuppressWarnings("unchecked")
-        void getAnnualSettlementReport_MonthlyTrend_UsesDashboardData() {
-            // Given
-            List<MonthlyTrendDto> trend = List.of(MonthlyTrendDto.builder()
-                    .yearMonth("2026-01")
-                    .income(10L)
-                    .build());
+        void getAnnualSettlementReport_MonthlyTrend_UsesReportRecords() {
+            Budget offering = createBudget(1L, "헌금", BudgetType.INCOME, null, 1000L, 0);
             when(fiscalYearRepository.findById(CURRENT_ID)).thenReturn(Optional.of(fiscalYear));
             when(budgetRepository.findAllByFiscalYearIdAndType(CURRENT_ID, BudgetType.INCOME))
-                    .thenReturn(List.of());
+                    .thenReturn(List.of(offering));
             when(budgetRepository.findAllByFiscalYearIdAndType(CURRENT_ID, BudgetType.EXPENSE))
                     .thenReturn(List.of());
-            when(financialRecordRepository.findAll(any(Specification.class))).thenReturn(List.of());
-            when(dashboardService.getMonthlyTrend(CURRENT_ID)).thenReturn(trend);
+            when(financialRecordRepository.findAll(any(Specification.class))).thenReturn(List.of(
+                    createRecord(1L, FinancialRecordType.INCOME, 10L, offering, LocalDate.of(2026, 1, 5))));
 
-            // When
             AnnualSettlementReportDto result = reportService.getAnnualSettlementReport(CURRENT_ID);
 
-            // Then
-            assertThat(result.getMonthlyTrend()).isEqualTo(trend);
+            assertThat(result.getMonthlyTrend()).hasSize(12);
+            assertThat(result.getMonthlyTrend().getFirst())
+                    .extracting(MonthlyTrendDto::getYearMonth, MonthlyTrendDto::getIncome, MonthlyTrendDto::getExpense)
+                    .containsExactly("2026-01", 10L, 0L);
         }
 
         @Test

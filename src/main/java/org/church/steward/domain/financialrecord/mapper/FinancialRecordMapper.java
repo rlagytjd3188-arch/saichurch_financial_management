@@ -26,6 +26,7 @@ public class FinancialRecordMapper {
                 .description(entity.getDescription())
                 .amount(entity.getAmount())
                 .rawRemarks(entity.getRemarks())
+                .excludedFromReports(entity.isExcludedFromReports())
                 .externalChurchId(entity.getExternalChurchId())
                 .remarks(org.church.steward.finance.ExternalChurchService.note(entity.getRemarks(),
                         entity.getExternalChurchId() != null))

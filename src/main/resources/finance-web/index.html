@@ -960,7 +960,7 @@
     }
     function categoryChart(title,type=null,initial="bar") {
       return chart(title,(report.chartCategories || []).filter(c=>(!type || c.type===type) && BigInt(c.amount)!==0n).map(c=>({label:c.label,value:c.amount,color:c.color,key:c.key})),[["value","금액"]],r=>{
-        modal(r.label,table(["일자","구분","내역","금액"],(data.records || []).filter(x=>x.CHART_KEY===r.key&&x.STATUS==='POSTED'&&x.DATE >=$("from").value&&x.DATE<=$("to").value).map(x=>[esc(x.DATE),x.TYPE==='INCOME'?'수입':'지출',esc(x.DESCRIPTION),M(x.AMOUNT)])));
+        modal(r.label,table(["일자","구분","내역","금액"],(data.records || []).filter(x=>x.CHART_KEY===r.key&&!x.EXCLUDED_FROM_REPORTS&&x.STATUS==='POSTED'&&x.DATE >=$("from").value&&x.DATE<=$("to").value).map(x=>[esc(x.DATE),x.TYPE==='INCOME'?'수입':'지출',esc(x.DESCRIPTION),M(x.AMOUNT)])));
       },initial);
     }
     const percentage=(actual,target)=>BigInt(target || 0)===0n?"약정 없음":(Number(BigInt(actual || 0)*10000n/BigInt(target))/100).toFixed(1)+"%";
@@ -1478,6 +1478,7 @@
           if (body.active !== undefined) body.active = body.active === "true";
           if (body.offering === "") body.offering = null;
           if (body.offering === "auto") delete body.offering;
+          if (operation === "record") body.excludedFromReports = fd.has("excludedFromReports");
           if (operation === "record" && !fd.has("manualAccounting"))
             delete body.counterpart;
           await api("/api/write", body);
@@ -1570,6 +1571,9 @@
             "memo",
             r?.DESCRIPTION || "",
           ) +
+          '<label><input type="checkbox" name="excludedFromReports"' +
+          (r?.EXCLUDED_FROM_REPORTS ? " checked" : "") +
+          '>보고서에서 제외</label>' +
           '<details class="full"><summary>직접 지정 (필요할 때만)</summary>' +
           contactPicker(r) +
           '<label><input type="checkbox" name="manualAccounting">회계 계정을 직접 지정</label>' +
@@ -1640,6 +1644,7 @@
           esc(r.DESCRIPTION) +
           " · " +
           M(r.AMOUNT) +
+          (r.EXCLUDED_FROM_REPORTS ? " · 보고서 제외" : "") +
           "</p>" +
           table(
             ["계정", "차변", "대변"],

@@ -118,12 +118,21 @@ public class PledgeService {
 
     /** 월 약정 전체를 목표로 하며, 첫 달은 월초부터 조회 종료일까지 납부액을 집계한다. 주간도 월 누계다. */
     public Summary summary(LocalDate from, LocalDate to) {
+        return summary(from, to, false);
+    }
+
+    public Summary reportSummary(LocalDate from, LocalDate to) {
+        return summary(from, to, true);
+    }
+
+    private Summary summary(LocalDate from, LocalDate to, boolean reportOnly) {
         if (from.isAfter(to))
             throw new IllegalArgumentException("약정 조회 기간을 확인하세요.");
         LocalDate first = from.withDayOfMonth(1);
         var commitments = commitments();
         var actuals = jdbc.queryForList(
-                "SELECT R.ID,R.DATE,R.AMOUNT,A.CONTACT_ID,A.AMOUNT SHARE,C.NAME FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID AND K.STATUS='POSTED' JOIN OFFERING_TYPE T ON T.ID=K.OFFERING_TYPE_ID LEFT JOIN OFFERING_ALLOCATION A ON A.RECORD_ID=R.ID LEFT JOIN CONTACT C ON C.ID=A.CONTACT_ID WHERE R.TYPE='INCOME' AND R.CANCELLED=FALSE AND T.NAME='약정헌금' AND R.EXTERNAL_CHURCH_ID IS NULL AND R.DATE BETWEEN ? AND ? ORDER BY R.DATE,R.ID",
+                "SELECT R.ID,R.DATE,R.AMOUNT,A.CONTACT_ID,A.AMOUNT SHARE,C.NAME FROM FINANCIAL_RECORD R JOIN ACCT_LINK K ON K.RECORD_ID=R.ID AND K.STATUS='POSTED' JOIN OFFERING_TYPE T ON T.ID=K.OFFERING_TYPE_ID LEFT JOIN OFFERING_ALLOCATION A ON A.RECORD_ID=R.ID LEFT JOIN CONTACT C ON C.ID=A.CONTACT_ID WHERE R.TYPE='INCOME' AND R.CANCELLED=FALSE AND T.NAME='약정헌금' AND R.EXTERNAL_CHURCH_ID IS NULL AND R.DATE BETWEEN ? AND ?"
+                        + (reportOnly ? " AND R.EXCLUDED_FROM_REPORTS=FALSE" : "") + " ORDER BY R.DATE,R.ID",
                 first, to);
         Map<Long, long[]> totals = new TreeMap<>();
         Map<Long, String> names = new HashMap<>();

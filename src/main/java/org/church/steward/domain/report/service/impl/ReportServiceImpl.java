@@ -14,7 +14,7 @@ import java.util.Set;
 import org.church.steward.domain.activitylog.service.ActivityLogService;
 import org.church.steward.domain.budget.entity.BudgetType;
 import org.church.steward.domain.budget.repository.BudgetRepository;
-import org.church.steward.domain.dashboard.service.DashboardService;
+import org.church.steward.domain.dashboard.dto.MonthlyTrendDto;
 import org.church.steward.domain.financialrecord.dto.FinancialRecordSearchRequestDto;
 import org.church.steward.domain.financialrecord.entity.FinancialRecord;
 import org.church.steward.domain.financialrecord.entity.FinancialRecordType;
@@ -52,7 +52,6 @@ public class ReportServiceImpl implements ReportService {
     private final FinancialRecordRepository financialRecordRepository;
     private final BudgetRepository budgetRepository;
     private final FiscalYearRepository fiscalYearRepository;
-    private final DashboardService dashboardService;
     private final org.church.steward.finance.AccountBalanceService accountBalanceService;
     private final org.church.steward.finance.PledgeService pledgeService;
     private final ActivityLogService activityLogService;
@@ -84,12 +83,12 @@ public class ReportServiceImpl implements ReportService {
 
         return WeeklySettlementReportDto.builder()
                 .fiscalYearName(fiscalYear.getName())
-                .pledges(pledgeService.summary(endDate.withDayOfMonth(1), endDate))
+                .pledges(pledgeService.reportSummary(endDate.withDayOfMonth(1), endDate))
                 .startDate(startDate)
                 .endDate(endDate)
                 .previousBalance(Math.addExact(
                         Math.addExact(summarize(previousRecords).getDifference(),
-                                accountBalanceService.otherYearCarry(fiscalYearId, startDate)),
+                                accountBalanceService.reportOtherYearCarry(fiscalYearId, startDate)),
                         accountBalanceService.openingBalance(null, startDate.minusDays(1))))
                 .openingBalance(accountBalanceService.openingBalance(null, endDate))
                 .periodOpeningBalance(accountBalanceService.openingBalance(startDate, endDate))
@@ -174,22 +173,24 @@ public class ReportServiceImpl implements ReportService {
                 .map(previous -> summarize(findRecords(previous.getId(), null)))
                 .orElse(null);
 
+        var trend = periodTrend(fiscalYearId, fiscalYear.getStartDate(), fiscalYear.getEndDate(), records, true);
         return AnnualSettlementReportDto.builder()
                 .fiscalYearName(fiscalYear.getName())
                 .previousFiscalYearName(previousFiscalYear.map(FiscalYear::getName)
                         .orElse(null))
                 .previousYear(previousSummary)
                 .currentYear(summarize(records))
-                .pledges(pledgeService.summary(fiscalYear.getStartDate(), fiscalYear.getEndDate()))
+                .pledges(pledgeService.reportSummary(fiscalYear.getStartDate(), fiscalYear.getEndDate()))
                 .previousBalance(
-                        Math.addExact(accountBalanceService.otherYearCarry(fiscalYearId, fiscalYear.getStartDate()),
+                        Math.addExact(accountBalanceService.reportOtherYearCarry(fiscalYearId, fiscalYear.getStartDate()),
                                 accountBalanceService.openingBalance(null, fiscalYear.getStartDate().minusDays(1))))
                 .openingBalance(accountBalanceService.openingBalance(null, fiscalYear.getEndDate()))
                 .periodOpeningBalance(
                         accountBalanceService.openingBalance(fiscalYear.getStartDate(), fiscalYear.getEndDate()))
-                .monthlyTrend(dashboardService.getMonthlyTrend(fiscalYearId))
-                .periodTrend(
-                        periodTrend(fiscalYearId, fiscalYear.getStartDate(), fiscalYear.getEndDate(), records, true))
+                .monthlyTrend(trend.stream().map(month -> MonthlyTrendDto.builder()
+                        .yearMonth(month.label()).income(month.income()).expense(month.expense())
+                        .breakdown(month.breakdown()).build()).toList())
+                .periodTrend(trend)
                 .incomeStatus(toExecutionRows(incomeTree, chartNodes(incomeTree), records, FinancialRecordType.INCOME))
                 .expenseStatus(
                         toExecutionRows(expenseTree, expenseTree.getRoots(), records, FinancialRecordType.EXPENSE))
@@ -317,7 +318,7 @@ public class ReportServiceImpl implements ReportService {
                         .fiscalYearId(fiscalYearId)
                         .endDate(endDate)
                         .build(),
-                null));
+                null).and((root, query, cb) -> cb.isFalse(root.get("excludedFromReports"))));
     }
 
     private BudgetTree loadTree(Long fiscalYearId, BudgetType type) {

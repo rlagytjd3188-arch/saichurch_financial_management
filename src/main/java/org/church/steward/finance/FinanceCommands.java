@@ -96,6 +96,8 @@ public class FinanceCommands {
                 .budgetId(FinanceEngine.number(b.get("budget"))).amount(FinanceEngine.number(b.get("amount")))
                 .description(String.valueOf(b.getOrDefault("memo", ""))).remarks(remarks)
                 .contactIds(people)
+                .excludedFromReports(b.get("excludedFromReports") == null ? null
+                        : Boolean.valueOf(b.get("excludedFromReports").toString()))
                 .build();
         long id = b.get("id") == null ? records.createFinancialRecord(dto).getId()
                 : records.updateFinancialRecord(FinanceEngine.number(b.get("id")), dto).getId();

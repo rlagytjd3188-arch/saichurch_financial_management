@@ -7,6 +7,7 @@ import java.awt.FlowLayout;
 import java.awt.print.PrinterJob;
 import java.io.File;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.Map;
@@ -40,6 +41,7 @@ import org.church.steward.domain.report.entity.ReportType;
 import org.church.steward.infrastructure.annotation.UiView;
 import org.church.steward.ui.MenuActivatable;
 import org.church.steward.ui.component.ComponentSize;
+import org.church.steward.ui.component.button.IconButton;
 import org.church.steward.ui.component.button.PrimaryButton;
 import org.church.steward.ui.component.button.SecondaryButton;
 import org.church.steward.ui.component.field.StyledComboBox;
@@ -85,10 +87,10 @@ public class ReportingView extends JPanel implements MenuActivatable {
 
     private final StyledComboBox<ReportType> typeCombo = new StyledComboBox<>(ReportType.values(),
             ComponentSize.MEDIUM);
-    /** 주간 보고서의 대상 주간. 주간 보고서에서만 보여준다. */
-    private final javax.swing.JTextField monthField = new javax.swing.JTextField(java.time.YearMonth.now().toString(),
-            7);
-    private final javax.swing.JLabel monthLabel = new javax.swing.JLabel("조회 월 (YYYY-MM)");
+    private final javax.swing.JTextField monthField = new javax.swing.JTextField(YearMonth.now().toString(), 7);
+    private final JPanel monthSelector = new JPanel(new FlowLayout(FlowLayout.LEFT, GAP, 0));
+    private final IconButton previousMonthButton = new IconButton(FontAwesomeSolid.ANGLE_LEFT, ComponentSize.MEDIUM);
+    private final IconButton nextMonthButton = new IconButton(FontAwesomeSolid.ANGLE_RIGHT, ComponentSize.MEDIUM);
     private final JPanel periodPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
     private final StyledComboBox<WeeklySettlementReportComposer.OutputPart> partCombo = new StyledComboBox<>(
             WeeklySettlementReportComposer.OutputPart.values(), ComponentSize.MEDIUM);
@@ -225,8 +227,16 @@ public class ReportingView extends JPanel implements MenuActivatable {
         toolbar.add(buttonRow, BorderLayout.NORTH);
         periodPanel.setOpaque(false);
         periodPanel.add(weekSelector);
-        periodPanel.add(monthLabel);
-        periodPanel.add(monthField);
+        monthSelector.setOpaque(false);
+        monthSelector.add(new javax.swing.JLabel("조회 월"));
+        monthSelector.add(previousMonthButton);
+        monthSelector.add(monthField);
+        monthSelector.add(nextMonthButton);
+        previousMonthButton.setToolTipText("이전 월");
+        nextMonthButton.setToolTipText("다음 월");
+        previousMonthButton.addActionListener(_ -> shiftMonth(-1));
+        nextMonthButton.addActionListener(_ -> shiftMonth(1));
+        periodPanel.add(monthSelector);
         periodPanel.add(partLabel);
         periodPanel.add(partCombo);
         partCombo.setToolTipText("별지를 선택하면 해당 내역만 인쇄·PDF 저장합니다. 전체 출력은 별지 페이지를 유지합니다.");
@@ -247,8 +257,32 @@ public class ReportingView extends JPanel implements MenuActivatable {
         FiscalYearDto fiscalYear = fiscalYearSelector.getSelectedFiscalYear();
         if (fiscalYear != null) {
             weekSelector.setLimits(fiscalYear.getStartDate(), fiscalYear.getEndDate());
+            monthField.setText(clampMonth(enteredMonth(), fiscalYear).toString());
         }
         load();
+    }
+
+    private YearMonth enteredMonth() {
+        try {
+            return YearMonth.parse(monthField.getText().trim());
+        } catch (java.time.DateTimeException ex) {
+            return YearMonth.now();
+        }
+    }
+
+    private YearMonth clampMonth(YearMonth month, FiscalYearDto fiscalYear) {
+        YearMonth first = YearMonth.from(fiscalYear.getStartDate());
+        YearMonth last = YearMonth.from(fiscalYear.getEndDate());
+        return month.isBefore(first) ? first : month.isAfter(last) ? last : month;
+    }
+
+    private void shiftMonth(int direction) {
+        FiscalYearDto fiscalYear = fiscalYearSelector.getSelectedFiscalYear();
+        if (fiscalYear != null) {
+            YearMonth month = clampMonth(enteredMonth(), fiscalYear);
+            monthField.setText(clampMonth(month.plusMonths(direction), fiscalYear).toString());
+            load();
+        }
     }
 
     private void load() {
@@ -261,10 +295,10 @@ public class ReportingView extends JPanel implements MenuActivatable {
         }
 
         // 주간 보고서만 기간을 쓴다. 주간은 수입/지출 관리의 "주간"과 같이 일요일부터 토요일까지이며, 회계 연도의 기간을 벗어난 부분은 빠진다.
-        java.time.YearMonth month = null;
+        YearMonth month = null;
         if (type == ReportType.MONTHLY_SETTLEMENT) {
             try {
-                month = java.time.YearMonth.parse(monthField.getText().trim());
+                month = YearMonth.parse(monthField.getText().trim());
             } catch (java.time.DateTimeException ex) {
                 JOptionPane.showMessageDialog(this, "조회 월을 YYYY-MM 형식으로 입력하세요.");
                 return;
@@ -551,8 +585,7 @@ public class ReportingView extends JPanel implements MenuActivatable {
         weekSelector.setVisible(type != null && type.isWeekly());
         partCombo.setVisible(type == ReportType.WEEKLY_SETTLEMENT || type == ReportType.MONTHLY_SETTLEMENT);
         partLabel.setVisible(partCombo.isVisible());
-        monthField.setVisible(type == ReportType.MONTHLY_SETTLEMENT);
-        monthLabel.setVisible(type == ReportType.MONTHLY_SETTLEMENT);
+        monthSelector.setVisible(type == ReportType.MONTHLY_SETTLEMENT);
         revalidate();
     }
 

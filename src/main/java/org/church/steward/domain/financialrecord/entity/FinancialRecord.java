@@ -93,6 +93,11 @@ public class FinancialRecord implements DynamicLoggable {
     @Column(nullable = false)
     private boolean cancelled;
 
+    @Column(nullable = false)
+    @LoggableField(name = "보고서에서 제외")
+    @lombok.Setter
+    private boolean excludedFromReports;
+
     public void cancel() {
         this.cancelled = true;
     }

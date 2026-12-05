@@ -114,6 +114,7 @@ public class FinancialRecordServiceImpl implements FinancialRecordService {
                 .description(dto.getDescription())
                 .amount(dto.getAmount())
                 .remarks(dto.getRemarks())
+                .excludedFromReports(Boolean.TRUE.equals(dto.getExcludedFromReports()))
                 .build();
 
         Set<Long> contactIdSet = new HashSet<>(dto.getContactIds());
@@ -154,6 +155,9 @@ public class FinancialRecordServiceImpl implements FinancialRecordService {
 
         financialRecord.update(fiscalYear, dto.getDate(), budget, dto.getDescription(), dto.getAmount(),
                 dto.getRemarks());
+        if (dto.getExcludedFromReports() != null) {
+            financialRecord.setExcludedFromReports(dto.getExcludedFromReports());
+        }
         financialRecord.replaceContacts(contacts);
 
         financialRecordRepository.save(financialRecord);

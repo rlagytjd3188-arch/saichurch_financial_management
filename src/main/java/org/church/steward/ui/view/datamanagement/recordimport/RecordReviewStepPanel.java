@@ -84,6 +84,9 @@ class RecordReviewStepPanel extends JPanel {
         add(summaryPanel, BorderLayout.NORTH);
 
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        var sorter = new javax.swing.table.TableRowSorter<>(tableModel);
+        sorter.setSortable(COLUMN_SELECTED, false);
+        table.setRowSorter(sorter);
 
         ItemCellRenderer renderer = new ItemCellRenderer();
         TableColumnModel columns = table.getColumnModel();
@@ -205,6 +208,16 @@ class RecordReviewStepPanel extends JPanel {
         }
 
         @Override
+        public Class<?> getColumnClass(int column) {
+            return switch (column) {
+            case COLUMN_SELECTED -> Boolean.class;
+            case COLUMN_ROW_NUMBER -> Integer.class;
+            case COLUMN_AMOUNT -> Long.class;
+            default -> String.class;
+            };
+        }
+
+        @Override
         public Object getValueAt(int row, int column) {
             RecordImportItemDto item = items().get(row);
             return switch (column) {
@@ -213,7 +226,7 @@ class RecordReviewStepPanel extends JPanel {
             case COLUMN_TYPE -> item.getType() == null ? "" : item.getType().getLabel();
             case COLUMN_DATE -> item.getDate() == null ? "" : item.getDate().toString();
             case COLUMN_BUDGET -> item.getBudgetLabel();
-            case COLUMN_AMOUNT -> item.getAmount() == null ? "" : String.format("%,d", item.getAmount());
+            case COLUMN_AMOUNT -> item.getAmount();
             case COLUMN_DESCRIPTION -> item.getDescription();
             case COLUMN_CONTACTS -> item.getContactLabel();
             case COLUMN_STATUS -> item.getStatus().getLabel();
@@ -231,8 +244,9 @@ class RecordReviewStepPanel extends JPanel {
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
                 boolean hasFocus, int row, int column) {
-            super.getTableCellRendererComponent(table, value, isSelected, false, row, column);
-            RecordImportItemDto item = items().get(row);
+            Object display = column == COLUMN_AMOUNT && value != null ? String.format("%,d", value) : value;
+            super.getTableCellRendererComponent(table, display, isSelected, false, row, column);
+            RecordImportItemDto item = items().get(table.convertRowIndexToModel(row));
 
             setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
             setHorizontalAlignment(switch (column) {
@@ -243,7 +257,7 @@ class RecordReviewStepPanel extends JPanel {
             if (!isSelected) {
                 setForeground(colorOf(item, column));
             }
-            setToolTipText(value == null || value.toString().isEmpty() ? null : value.toString());
+            setToolTipText(display == null || display.toString().isEmpty() ? null : display.toString());
             return this;
         }
 
